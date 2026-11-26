@@ -1,0 +1,10 @@
+/* Applied only inside the opt-in embedded view; the original page stays intact. */
+body.embedded { min-height: 0; background: #0b1014; }
+body.embedded main { max-width: none; padding: 18px; }
+body.embedded .intro { display: none; }
+body.embedded header { padding-bottom: 16px; margin-bottom: 20px; }
+body.embedded .history { margin: 20px 0; }
+body.embedded footer { margin-top: 24px; }
+@media (max-width: 520px) {
+  body.embedded main { padding: 14px; }
+}

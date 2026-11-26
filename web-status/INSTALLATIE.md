@@ -3,7 +3,7 @@
 ## 1. Website uploaden
 
 Maak een map `status` op je website en upload index.html, style.css,
-dashboard.js, api.php en config.example.php daarin. Gebruik HTTPS en een
+dashboard.js, embed.css, embed-view.js, embed.js, api.php en config.example.php daarin. Gebruik HTTPS en een
 ondersteunde PHP-versie (bij voorkeur PHP 8.x). De map moet door PHP
 beschrijfbaar zijn: de API maakt daarin zelf snapshot.php aan.
 
@@ -76,3 +76,72 @@ bewaard en opgeschoond bij ontvangen updates; er is geen cronjob nodig.
 Eerdere dagtotalen kunnen niet betrouwbaar naar uurmetingen worden omgezet.
 De uurgeschiedenis begint daarom opnieuw na deze upgrade; de actuele botstatus
 en je bestaande configuratie blijven behouden.
+
+## Status op jouw website en het portaal op een andere website
+
+De bestaande statuswebsite blijft de bron. De openbare informatie, het dashboard
+en de leiderschapsomgeving mogen op een andere website staan. Die tweede website
+toont het statuspaneel met een iframe: een venster naar jouw oorspronkelijke site.
+Er worden geen botgegevens, tokens of geschiedenis naar de tweede website gekopieerd.
+
+### Op jouw bestaande statuswebsite
+
+Upload de bijgewerkte `index.html` en de nieuwe bestanden `embed.js`,
+`embed-view.js` en `embed.css` naast de bestaande statusbestanden. Laat
+`config.php`, `snapshot.php`, de bestaande botinstellingen en de API staan.
+Er is geen botwijziging of herstart nodig voor deze insluiting.
+
+### Op de website met het dashboard en de informatie
+
+Plaats dit in een HTML-blok waar de status moet verschijnen. Vervang
+`jouw-statuswebsite.be/status/` door de werkelijke locatie van jouw statuspagina:
+
+```html
+<script
+  src="https://jouw-statuswebsite.be/status/embed.js?v=1"
+  data-title="Status van de HUSS bot"
+  data-link-label="Open volledige status"
+  async>
+</script>
+```
+
+Laad dit script vanaf jouw **statuswebsite**, niet vanaf de website met het
+leiderschapsportaal. Het leidt daaruit automatisch het juiste statusadres af.
+Er hoeft geen geheime sleutel in het HTML-blok. De hoogte past zich automatisch
+aan de inhoud en de schermbreedte aan. Een link naar de volledige statuspagina
+blijft zichtbaar. De statuspagina zelf blijft op haar gewone adres beschikbaar.
+
+Als de websitebouwer geen scripts in een HTML-blok toestaat, kan deze een gewoon
+iframe gebruiken. Daarbij is de hoogte vast en kan binnen het venster worden gescrold:
+
+```html
+<iframe
+  src="https://jouw-statuswebsite.be/status/?embed=1"
+  title="Status van de HUSS bot"
+  loading="lazy"
+  style="display:block;width:100%;height:1000px;border:0;">
+</iframe>
+<a href="https://jouw-statuswebsite.be/status/" target="_blank" rel="noopener noreferrer">
+  Open volledige status
+</a>
+```
+
+### Controle en hostinginstellingen
+
+Open de gewone statuspagina en het dashboard op de tweede website. Beide moeten
+dezelfde status en geschiedenis tonen, met hoogstens het verschil van hun
+verversmoment. Test ook een smal telefoonscherm en de knop Refresh.
+
+Als het venster geblokkeerd is, controleert de hostingbeheerder de beveiligingsheaders.
+Op de statuswebsite moet `Content-Security-Policy: frame-ancestors` de oorsprong
+van de tweede website toestaan (bijvoorbeeld `https://portaal.example`). Een
+`X-Frame-Options: DENY` of `SAMEORIGIN` op de statuspagina kan insluiten blokkeren.
+Pas dit gericht voor de openbare statuspagina aan, niet voor privépagina's.
+Op de tweede website moet een eventueel CSP-beleid het statusdomein toestaan in
+`frame-src` en, bij het scriptvoorbeeld, `script-src`. Het insluitscript gebruikt
+inline vormgeving; een streng stijlbeleid kan vereisen dat de bouwer die stijlen
+naar het eigen stylesheet verplaatst. Voeg geen brede uitzonderingen toe.
+
+Er is geen CORS-aanpassing aan `api.php` nodig: de inhoud van het venster vraagt
+de API op dezelfde statuswebsite op. De tweede website krijgt geen beheerrechten
+over de bot. De insluiting is uitsluitend voor publieke statusinformatie.
