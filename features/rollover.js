@@ -9,6 +9,7 @@ const {
 } = require('discord.js');
 const { getConfig } = require('../utils/config');
 const audit = require('../utils/audit');
+const { enqueue } = require('../utils/rollover-queue');
 
 function configuredRoles(guildId) {
   return {
@@ -97,7 +98,7 @@ async function clearActiveMembers(guild) {
   for (const member of members) {
     try {
       if (!canEditRole(activeRole)) throw new Error('role hierarchy prevents removal');
-      await member.roles.remove(activeRole);
+      await enqueue(() => member.roles.remove(activeRole));
       removed++;
     } catch (error) {
       failed++;
@@ -137,7 +138,7 @@ function buildActivityCheckMessage(roleName, endUnix) {
 
 // ── Core rollover logic ───────────────────────────────────────────────────────
 
-async function executeRollover(guild, notifyChannelId, dryRun = false, activeIds = null) {
+async function executeRollover(guild, notifyChannelId, dryRun = false, activeIds = null, allyIds = null) {
   console.log(`[Rollover] Starting rollover for guild: ${guild.name} (${guild.id})`);
   console.log(`[Rollover] Dry run: ${dryRun}`);
 
@@ -203,6 +204,7 @@ async function executeRollover(guild, notifyChannelId, dryRun = false, activeIds
   let rolesFailed = 0;
 
   const members = [...guild.members.cache.values()];
+  const originalAllyIds = allyIds ? [...allyIds] : members.filter(m => allyRole && m.roles.cache.has(allyRole.id)).map(m => m.id);
 
   for (const member of members) {
     if (member.user.bot) {
@@ -223,34 +225,17 @@ async function executeRollover(guild, notifyChannelId, dryRun = false, activeIds
       continue;
     }
 
-    // Remove ally role from non-active allies
-    if (allyRole && member.roles.cache.has(allyRole.id)) {
-      try {
-        if (!canEditRole(allyRole)) {
-          throw new Error(`Bot cannot remove ally role "${allyRole.name}". Bot role is probably too low.`);
-        }
-        if (!dryRun) {
-          await member.roles.remove(allyRole);
-        }
+    // Keep the original ally classification on retries after Ally was removed.
+    const isAlly = allyIds ? allyIds.has(member.id) : Boolean(allyRole && member.roles.cache.has(allyRole.id));
+    const failuresBefore = rolesFailed;
 
-        alliesRemoved++;
-        console.log(`[Rollover] Ally role removed from ${member.user.tag}`);
-      } catch (err) {
-        alliesFailed++;
-        console.warn(`[Rollover] Could not remove ally role from ${member.user.tag}:`, err.message);
-      }
-      // Allies are not departing regiment members. Never fall through to the
-      // member reset, including dry runs or a failed Ally-role removal.
-      continue;
-    }
-
-    // Inactive members lose normal roles and get Unverified + Former Member
     try {
       console.log(`[Rollover] Resetting inactive member: ${member.user.tag}`);
 
       const rolesToRemove = member.roles.cache.filter(role => {
         if (role.id === guild.id) return false; // @everyone
         if (role.managed) return false; // bot/integration roles
+        if (role.id === unverifiedRole.id || (!isAlly && role.id === formerMemberRole.id)) return false;
         return true;
       });
 
@@ -263,7 +248,7 @@ async function executeRollover(guild, notifyChannelId, dryRun = false, activeIds
           }
 
           if (!dryRun) {
-            await member.roles.remove(role);
+            await enqueue(() => member.roles.remove(role));
           }
 
           rolesRemoved++;
@@ -278,25 +263,28 @@ async function executeRollover(guild, notifyChannelId, dryRun = false, activeIds
         if (!canEditRole(unverifiedRole)) {
           rolesFailed++;
           console.warn(`[Rollover] Cannot add Unverified to ${member.user.tag}. Bot role is probably too low.`);
-        } else if (!dryRun) {
-          await member.roles.add(unverifiedRole);
+        } else if (!dryRun && !member.roles.cache.has(unverifiedRole.id)) {
+          await enqueue(() => member.roles.add(unverifiedRole));
           console.log(`[Rollover] Added Unverified to ${member.user.tag}`);
         }
       }
 
-      if (formerMemberRole) {
+      if (!isAlly && formerMemberRole) {
         if (!canEditRole(formerMemberRole)) {
           rolesFailed++;
           console.warn(`[Rollover] Cannot add Former Member to ${member.user.tag}. Bot role is probably too low.`);
-        } else if (!dryRun) {
-          await member.roles.add(formerMemberRole);
+        } else if (!dryRun && !member.roles.cache.has(formerMemberRole.id)) {
+          await enqueue(() => member.roles.add(formerMemberRole));
           console.log(`[Rollover] Added Former Member to ${member.user.tag}`);
         }
       }
 
-      membersReset++;
+      if (isAlly) {
+        if (rolesFailed === failuresBefore) alliesRemoved++;
+      } else membersReset++;
     } catch (err) {
-      membersFailed++;
+      if (isAlly) alliesFailed++;
+      else membersFailed++;
       console.warn(`[Rollover] Could not reset roles for ${member.user.tag}:`, err.message);
     }
   }
@@ -315,7 +303,7 @@ async function executeRollover(guild, notifyChannelId, dryRun = false, activeIds
             : 'The Commander-approved rollover has executed.'
         )
         .addFields(
-          { name: 'Allies removed', value: `${alliesRemoved}`, inline: true },
+          { name: 'Allies reset', value: `${alliesRemoved}`, inline: true },
           { name: 'Allies failed', value: `${alliesFailed}`, inline: true },
           { name: 'Members reset', value: `${membersReset}`, inline: true },
           { name: 'Members failed', value: `${membersFailed}`, inline: true },
@@ -341,6 +329,7 @@ async function executeRollover(guild, notifyChannelId, dryRun = false, activeIds
   }
 
   return {
+    allyMemberIds: originalAllyIds,
     alliesRemoved,
     alliesFailed,
     membersReset,

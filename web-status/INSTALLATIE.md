@@ -86,19 +86,23 @@ Er worden geen botgegevens, tokens of geschiedenis naar de tweede website gekopi
 
 ### Op jouw bestaande statuswebsite
 
+De vaste statusbron is **https://status.tiebocroons.be/**. De statuspagina staat
+direct op dit subdomein, dus zonder `/status/` in het adres.
+
 Upload de bijgewerkte `index.html` en de nieuwe bestanden `embed.js`,
-`embed-view.js` en `embed.css` naast de bestaande statusbestanden. Laat
+`embed-view.js` en `embed.css` naar de hoofdmap van dit subdomein,
+naast de bestaande statusbestanden. Laat
 `config.php`, `snapshot.php`, de bestaande botinstellingen en de API staan.
 Er is geen botwijziging of herstart nodig voor deze insluiting.
 
 ### Op de website met het dashboard en de informatie
 
-Plaats dit in een HTML-blok waar de status moet verschijnen. Vervang
-`jouw-statuswebsite.be/status/` door de werkelijke locatie van jouw statuspagina:
+Plaats dit in een HTML-blok waar de status moet verschijnen. Het adres is
+al ingesteld op jouw statuswebsite:
 
 ```html
 <script
-  src="https://jouw-statuswebsite.be/status/embed.js?v=1"
+  src="https://status.tiebocroons.be/embed.js?v=1"
   data-title="Status van de HUSS bot"
   data-link-label="Open volledige status"
   async>
@@ -116,12 +120,12 @@ iframe gebruiken. Daarbij is de hoogte vast en kan binnen het venster worden ges
 
 ```html
 <iframe
-  src="https://jouw-statuswebsite.be/status/?embed=1"
+  src="https://status.tiebocroons.be/?embed=1"
   title="Status van de HUSS bot"
   loading="lazy"
   style="display:block;width:100%;height:1000px;border:0;">
 </iframe>
-<a href="https://jouw-statuswebsite.be/status/" target="_blank" rel="noopener noreferrer">
+<a href="https://status.tiebocroons.be/" target="_blank" rel="noopener noreferrer">
   Open volledige status
 </a>
 ```

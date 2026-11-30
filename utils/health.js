@@ -1,4 +1,6 @@
 const {monitorEventLoopDelay}=require('node:perf_hooks');
+const diagnostics=require('./rest-diagnostics');
+const waitLogs=new Map();
 const samples=[],jobs=new Map(),initialized=new WeakSet();let loop=null;
 function record(kind,ms=0,guildId=null,details=null){samples.push({kind,ms:Number(ms)||0,guildId,at:Date.now(),...(details?{details}:{})});while(samples.length>5000||samples[0]?.at<Date.now()-900000)samples.shift();}
 function heartbeat(name,success=true){const old=jobs.get(name)||{};jobs.set(name,{...old,lastAttempt:Date.now(),...(success?{lastSuccess:Date.now()}:{lastFailure:Date.now()})});}
@@ -18,10 +20,20 @@ function requestCategory(request) {
 }
 function observeResponse(request,response) {
  if (!(response.status>=400)) return;
- const details={status:Number(response.status),category:requestCategory(request)};
+ const details={status:Number(response.status),category:requestCategory(request),...(response.status===429?diagnostics.details(request,response):{})};
  record(response.status===429?'rest_throttle':'rest_error',0,null,details);
  // Do not consume the response body or retain URLs, tokens or request contents.
- console.warn(`[Discord health] ${new Date().toISOString()} HTTP ${details.status} • ${details.category}`);
+ console.warn(`[Discord health] ${new Date().toISOString()} HTTP ${details.status} • ${details.category}${response.status===429?' • '+JSON.stringify(diagnostics.details(request,response)):''}`);
 }
-function init(client){if(initialized.has(client))return;initialized.add(client);loop=monitorEventLoopDelay({resolution:20});loop.enable();setInterval(()=>loop.reset(),900000).unref();client.rest.on('response',observeResponse);client.rest.on('rateLimited',()=>record('rate_limit'));}
-module.exports={record,heartbeat,snapshot,attach,init,percentile,requestCategory,observeResponse};
+function observeRateLimit(event){
+ const details=diagnostics.details(event);
+ record('rate_limit',0,null,details);
+ // Count every wait, but coalesce repetitive queue logs for 30 seconds.
+ const key=[details.method,details.route,details.scope].join(' '),now=Date.now(),previous=waitLogs.get(key);
+ if(previous&&now-previous.at<30000){previous.suppressed++;return;}
+ console.warn(`[Discord health] ${new Date().toISOString()} Rate-limit wait • ${JSON.stringify({...details,suppressedWaitLogs:previous?.suppressed||0})}`);
+ if(waitLogs.size>=100&&!waitLogs.has(key))waitLogs.delete(waitLogs.keys().next().value);
+ waitLogs.set(key,{at:now,suppressed:0});
+}
+function init(client){if(initialized.has(client))return;initialized.add(client);loop=monitorEventLoopDelay({resolution:20});loop.enable();setInterval(()=>loop.reset(),900000).unref();client.rest.on('response',observeResponse);client.rest.on('rateLimited',observeRateLimit);}
+module.exports={record,heartbeat,snapshot,attach,init,percentile,requestCategory,observeResponse,observeRateLimit};

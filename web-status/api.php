@@ -3,6 +3,7 @@
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, max-age=0');
 header('X-Content-Type-Options: nosniff');
+require_once __DIR__ . '/incidents.php';
 function respond($code, $value) {
     http_response_code($code);
     echo json_encode($value);
@@ -28,6 +29,32 @@ function status_level($value) {
     if (strpos($value, '🟡') !== false) return 3;
     if (strpos($value, '🕒') !== false) return 2;
     return 1;
+}
+// Estimate time from successive reports; never carry a status beyond the 60s heartbeat deadline.
+function measure_history(&$data, $now) {
+    if (!isset($data['durationCursor'], $data['receivedAt'], $data['snapshot'])) return;
+    $from = max($data['durationCursor'], $now - 89 * 86400);
+    $snapshot = $data['snapshot'];
+    $levels = array('Overall service' => $snapshot['connected'] ? status_level($snapshot['summary']) : 6);
+    foreach ($snapshot['fields'] as $field) if (empty($field['inline']) && strpos($field['name'], 'Recent health') !== 0) $levels[$field['name']] = $snapshot['connected'] ? status_level($field['value']) : 6;
+    while ($from < $now) {
+        $deadline = $data['receivedAt'] + 60;
+        $to = min($now, (floor($from / 3600) + 1) * 3600);
+        if ($from < $deadline) $to = min($to, $deadline);
+        $missing = $from >= $deadline;
+        foreach (array('history' => hour_key($from), 'overallHistory' => gmdate('Y-m-d', $from)) as $collection => $key) {
+            if ($collection === 'history' && $key < hour_key($now - 23 * 3600)) continue;
+            if (!isset($data[$collection][$key])) $data[$collection][$key] = array('services' => array(), 'samples' => 0);
+            foreach ($levels as $name => $level) {
+                if ($collection === 'overallHistory' && $name !== 'Overall service') continue;
+                $level = $missing ? 5 : $level;
+                if (!isset($data[$collection][$key]['seconds'][$name][$level])) $data[$collection][$key]['seconds'][$name][$level] = 0;
+                $data[$collection][$key]['seconds'][$name][$level] += $to - $from;
+            }
+        }
+        $from = $to;
+    }
+    $data['durationCursor'] = $now;
 }
 function overall_history($data, $now) {
     $history = isset($data['overallHistory']) ? $data['overallHistory'] : array();
@@ -73,6 +100,7 @@ if ($method === 'GET') {
     fclose($file);
     $data = json_decode(substr($raw, strlen($prefix)), true);
     if (!is_array($data) || !isset($data['receivedAt'], $data['snapshot'])) respond(503, array('error' => 'Storage unavailable'));
+    measure_history($data, time());
     $data['ageSeconds'] = max(0, time() - $data['receivedAt']);
     $data['state'] = $data['ageSeconds'] > 60 ? 'stale' : 'fresh';
     if (!isset($data['history'])) $data['history'] = array();
@@ -80,6 +108,14 @@ if ($method === 'GET') {
     $data['history'] = recent_history($data['history'], time());
     mark_gaps($data['history'], $data['receivedAt'], time());
     $data['serverTime'] = time();
+    try {
+        $stored = incident_read(__DIR__ . '/incidents-store.php');
+        $data['incidents'] = incident_public(incident_reduce($stored, $data, time()));
+        $monitor = incident_read(__DIR__ . '/monitor-state.php');
+        $data['monitor'] = array('lastRun' => isset($monitor['lastRun']) ? $monitor['lastRun'] : null,
+            'delivery' => isset($monitor['delivery']) ? $monitor['delivery'] : 'not_configured',
+            'route' => isset($monitor['route']) ? $monitor['route'] : null);
+    } catch (Exception $e) { $data['incidents'] = array(); $data['monitor'] = array('lastRun' => null, 'delivery' => 'storage_error'); }
     respond(200, $data);
 }
 if ($method !== 'POST') {
@@ -104,11 +140,16 @@ foreach ($input['fields'] as $field) {
     $fields[] = array('name' => $field['name'], 'value' => $field['value'], 'inline' => !empty($field['inline']));
 }
 $now = time();
+try { $signals = isset($input['signals']) ? incident_signals($input['signals']) : null; }
+catch (Exception $e) { respond(400, array('error' => 'Invalid signals')); }
 $data = array('receivedAt' => $now, 'snapshot' => array('connected' => $input['connected'], 'color' => max(0, min(16777215, $input['color'])), 'summary' => $input['summary'], 'fields' => $fields));
+if ($signals !== null) $data['snapshot']['signals'] = $signals;
 // Read and update under one lock so concurrent pushes cannot lose history.
 $file = @fopen($storage, 'c+b');
 if (!$file || !flock($file, LOCK_EX)) respond(503, array('error' => 'Storage not writable'));
 $old = json_decode(substr(stream_get_contents($file), strlen($prefix)), true);
+measure_history($old, $now);
+$data['durationCursor'] = $now;
 $overall = overall_history($old, $now);
 $history = isset($old['history']) && is_array($old['history']) ? $old['history'] : array();
 $history = recent_history($history, $now);
@@ -139,4 +180,6 @@ $ok = $written === strlen($encoded) && ftruncate($file, $written) && fflush($fil
 flock($file, LOCK_UN);
 fclose($file);
 if (!$ok) respond(503, array('error' => 'Storage not writable'));
+try { incident_reconcile(__DIR__, $now); }
+catch (Exception $e) { respond(503, array('error' => 'Incident storage unavailable')); }
 respond(200, array('ok' => true));

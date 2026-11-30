@@ -10,6 +10,7 @@ function observe(g,w,now=Date.now()){
  const record={...w,...saved,conquestStartTime:w.conquestStartTime||saved.conquestStartTime||null,conquestEndTime:saved.conquestEndTime||w.conquestEndTime,winner:saved.conquestEndTime?saved.winner:w.winner};
  g.wars[w.warId]=record;g.current=record;g.lastPoll=now;delete g.error;return record;
 }
-function ready(w,now=Date.now()){return Boolean(w?.conquestEndTime&&w.activity?.status==='open'&&now>=w.conquestEndTime+WINDOW&&now>=w.activity.endsAt&&w.rollover!=='done'&&w.rollover!=='running');}
-function activity(w,actor,now=Date.now()){if(!w?.conquestEndTime)throw new Error('War end has not been confirmed by the API.');if(w.activity)throw new Error('An activity check already exists; recover or cancel it first.');w.activity={status:'starting',approvedBy:actor,approvedAt:now,endsAt:now+WINDOW,respondents:[]};return w.activity;}
-module.exports={...db,WINDOW,observe,ready,activity};
+function ready(w,now=Date.now()){return Boolean(w?.conquestEndTime&&w.activity?.status==='open'&&now>=w.conquestEndTime+WINDOW&&now>=w.activity.endsAt&&!['done','running','skipped'].includes(w.rollover));}
+function activity(w,actor,now=Date.now()){if(!w?.conquestEndTime)throw new Error('War end has not been confirmed by the API.');if(['done','skipped'].includes(w.rollover))throw new Error('This war rollover is already completed or skipped.');if(w.activity)throw new Error('An activity check already exists; recover or cancel it first.');w.activity={status:'starting',approvedBy:actor,approvedAt:now,endsAt:now+WINDOW,respondents:[]};w.endDecision={choice:'approved',by:actor,at:now};return w.activity;}
+function skip(w,actor,now=Date.now()){if(!w?.conquestEndTime)throw new Error('War end has not been confirmed by the API.');if(w.activity||w.endDecision||w.rollover)throw new Error('This war already has a decision or an activity check.');w.rollover='skipped';w.endDecision={choice:'skipped',by:actor,at:now};delete w.preview;return w;}
+module.exports={...db,WINDOW,observe,ready,activity,skip};

@@ -56,6 +56,7 @@ function reviewPayload(request) {
   if (request.reviewedBy) embed.addFields({ name: 'Reviewed by', value: `<@${request.reviewedBy}>` });
   if (request.reason) embed.addFields({ name: 'Reason', value: request.reason });
   if (request.followupChannelId) embed.addFields({ name: 'Questions', value: `<#${request.followupChannelId}>` });
+  if (request.nicknameWarning) embed.addFields({ name: 'Nickname needs attention', value: request.nicknameWarning });
   return { embeds: [embed], allowedMentions: { parse: [] }, components: pending ? [new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`ticket_review_accept:${request.id}`).setLabel('Accept').setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(`ticket_review_reject:${request.id}`).setLabel('Reject').setStyle(ButtonStyle.Danger),
@@ -158,6 +159,24 @@ async function grantRoles(guild, request) {
   // Role-specific operations preserve unrelated roles. Retrying after a partial failure is safe.
   for (const role of additions) await member.roles.add(role, `HUSS verification ${request.id}`);
   for (const role of remove) await member.roles.remove(role, `HUSS verification ${request.id}`);
+  return member;
+}
+
+async function setMemberNickname(member, request) {
+  const prefix = '[HUSS] ';
+  const name = String(member.displayName).replace(/^(?:\[huss\]\s*)+/i, '').trim()
+    || member.user.globalName || member.user.username;
+  // Keep complete Unicode characters while fitting Discord's nickname limit.
+  let nickname = prefix;
+  for (const character of name) {
+    if (nickname.length + character.length > 32) break;
+    nickname += character;
+  }
+  if (member.nickname === nickname) return;
+  if (!member.manageable || !member.guild.members.me.permissions.has(PermissionFlagsBits.ManageNicknames)) {
+    throw new Error('Nickname permissions unavailable');
+  }
+  await member.setNickname(nickname, `HUSS member verification ${request.id}`);
 }
 
 async function handleReview(interaction) {
@@ -185,9 +204,17 @@ async function handleReview(interaction) {
     if (!accepted && !reason) return interaction.editReply('Please provide a reason.');
     try {
       if (accepted) {
-        await grantRoles(interaction.guild, current);
+        const member = await grantRoles(interaction.guild, current);
         const channel = await require('../features/tickets').createFollowupTicket(interaction, current.userId, current.type === 'verify', current.ticketChannelId || null);
         current.followupChannelId = channel.id;
+        if (current.type === 'verify') {
+          try {
+            await setMemberNickname(member, current);
+            delete current.nicknameWarning;
+          } catch {
+            current.nicknameWarning = 'Verification succeeded, but the [HUSS] nickname could not be set. Check Manage Nicknames and the bot role hierarchy, then update the nickname manually.';
+          }
+        }
       }
     } catch (error) {
       console.error('[Verification] Role update failed:', error);
@@ -215,7 +242,7 @@ async function handleReview(interaction) {
       if(current.ticketChannelId) await sendDM().catch(()=>{});
       else await sendDM();
     } catch { notified = false; }
-    return interaction.editReply(`${accepted ? 'Accepted; roles updated.' : 'Rejected.'}${notified ? ' Applicant notified.' : ' Could not notify the applicant.'}${panelUpdated ? '' : ' The panel could not be refreshed; this decision is saved.'}`);
+    return interaction.editReply(`${accepted ? 'Accepted; roles updated.' : 'Rejected.'}${notified ? ' Applicant notified.' : ' Could not notify the applicant.'}${current.nicknameWarning ? ` ${current.nicknameWarning}` : ''}${panelUpdated ? '' : ' The panel could not be refreshed; this decision is saved.'}`);
   }, () => interaction.editReply('Another officer is processing this request.'));
 }
 

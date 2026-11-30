@@ -28,6 +28,7 @@ function listPayload(guild, i, filter = 'active', requestedPage = 1) {
   const components = [row(new StringSelectMenuBuilder().setCustomId('ord_filter').setPlaceholder('Filter orders').addOptions([{label:'Active orders',value:'active'},{label:'My orders',value:'mine'},{label:'Completed / cancelled',value:'closed'}].map(option => ({...option, default:option.value===filter}))))];
   if (shown.length) components.push(row(new StringSelectMenuBuilder().setCustomId('ord_choose').setPlaceholder('Choose an order…').addOptions(shown.map(order => ({label:`${order.item} · ${order.quantity} ${order.unit}`.slice(0,100),value:order.id,description:`${order.destination} • ${order.status} • ${order.id}`.slice(0,100)})))));
   components.push(row(button(`ord_list:${filter}:${page-1}`,'Previous').setDisabled(page<=1),button(`ord_list:${filter}:${page+1}`,'Next').setDisabled(page>=pages),button(`ord_list:${filter}:${page}`,'Refresh')));
+  components.push(row(button('ord_templates','Templates',ButtonStyle.Primary)));
   return {embeds:[embed],components,allowedMentions:{parse:[]}};
 }
 function detailPayload(guild, i, id) {
@@ -36,6 +37,7 @@ function detailPayload(guild, i, id) {
     .addFields({name:'Requested',value:`${order.quantity} ${order.unit.replaceAll('_',' ')}`,inline:true},{name:'In transit / produced',value:String(order.transit),inline:true},{name:'Delivered',value:String(order.delivered),inline:true},{name:'Lost',value:String(order.lost||0),inline:true},{name:'Assigned to',value:order.workerId?`<@${order.workerId}>`:'Unclaimed',inline:true},{name:'Created',value:`<t:${Math.floor(order.createdAt/1000)}:R>`,inline:true},{name:'Instructions',value:order.notes||'No additional instructions.'},{name:'Last update',value:String(order.updates?.at(-1)?.note||'No update notes.').slice(0,1024)})
     .setFooter({text:'Lost cargo is not delivered • Request replacements with a new order'});
   if(order.externalTaskId)embed.addFields({name:'External logistics task',value:'Linked • Use /tasklink view to check task progress. Inventory updates still require delivery confirmation.'});
+  if(order.templateName)embed.addFields({name:'Supply template',value:order.templateName});
   const components=[row(button('ord_list:active:1','All orders'),button(`ord_view:${id}`,'Refresh'))];
   if (!closed(order)) {
     if (!order.workerId) components.push(row(button(`ord_claim:${id}`,'Claim order',ButtonStyle.Success)));
@@ -54,6 +56,7 @@ function assertUpdate(i, order) {
   if(!manager(i.member)&&order.workerId!==i.user.id) throw new Error('Only the assigned worker or logistics staff can update this order.');
 }
 async function handleButton(i) {
+  if(i.customId.startsWith('ord_tpl')||i.customId==='ord_templates')return require('./order-template-panel').handle(i);
   try {
     const [action,id,value]=i.customId.split(':'), guild=guildData(i);
     if(action==='ord_open') return await i.reply({...listPayload(guild,i),ephemeral:true});
@@ -74,10 +77,12 @@ async function handleButton(i) {
   } catch(error){return i.reply({content:error.message,ephemeral:true,allowedMentions:{parse:[]}});}
 }
 async function handleSelect(i) {
+  if(i.customId.startsWith('ord_tpl'))return require('./order-template-panel').handle(i);
   try {const guild=guildData(i);return await i.update(i.customId==='ord_filter'?listPayload(guild,i,i.values[0]):detailPayload(guild,i,i.values[0]));}
   catch(error){return i.reply({content:error.message,ephemeral:true});}
 }
 async function handleModal(i) {
+  if(i.customId.startsWith('ord_tpl'))return require('./order-template-panel').handle(i);
   try {
     guildData(i);
     const [,id,action,revision]=i.customId.split(':');

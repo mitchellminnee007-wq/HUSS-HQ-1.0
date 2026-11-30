@@ -495,27 +495,48 @@ async function refreshQualificationBoard(interaction, board, msgId) {
 }
 
 async function refreshStoredQualificationBoards(client) {
+  const totals = { threads: 0, checked: 0, alreadyCorrect: 0, added: 0, removed: 0, failed: 0 };
   const store = readStore();
   for (const [guildId, trainings] of Object.entries(store.guilds)) {
     const guild = client.guilds.cache.get(guildId)
       ?? await client.guilds.fetch(guildId).catch(() => null);
     if (!guild) continue;
 
-    for (const [msgId, board] of Object.entries(trainings)) {
+    for (let [msgId, board] of Object.entries(trainings)) {
       if (board.type !== 'qualification-board') continue;
       normalizeTraining(board);
 
       for (const qualification of QUALIFICATIONS) {
-        await ensureQualificationThread(guild, board, qualification);
-      }
-      for (const qualification of QUALIFICATIONS) {
-        if (qualification.closed) {
-          await clearQualificationSignups(guild, board, qualification);
-        } else {
-          for (const member of board.signups[qualification.key]) {
-            await updateQualificationThreadMember(guild, board, qualification, member.id, true);
+        try {
+          const thread = await ensureQualificationThread(guild, board, qualification);
+          if (!thread) continue;
+          totals.threads++;
+          const current = getTraining(guildId, msgId);
+          if (!current) break;
+          const ids = current.signups[qualification.key].map(member => member.id);
+          const result = await require('../utils/training-access').reconcile(
+            thread, ids, !qualification.closed,
+            id => Boolean(getTraining(guildId, msgId)?.signups?.[qualification.key]?.some(member => member.id === id))
+          );
+          for (const key of ['checked', 'alreadyCorrect', 'added', 'removed', 'failed']) totals[key] += result[key];
+          if (qualification.closed && result.satisfied.length) {
+            const latest = getTraining(guildId, msgId);
+            if (latest) {
+              const cleared = new Set(result.satisfied);
+              latest.signups[qualification.key] = latest.signups[qualification.key].filter(member => !cleared.has(member.id));
+              saveTraining(guildId, msgId, latest);
+            }
           }
+        } catch (error) {
+          totals.failed++;
+          console.warn('[Training access] Reconciliation failed:', error.code || error.name);
         }
+      }
+      // Preserve signups changed while Discord requests were in flight.
+      board = getTraining(guildId, msgId);
+      if (!board) continue;
+      for (const qualification of QUALIFICATIONS) {
+        board.threads[qualification.key] = getQualificationThreadId(guildId, qualification.key) || board.threads[qualification.key];
       }
       saveTraining(guildId, msgId, board);
 
@@ -539,6 +560,8 @@ async function refreshStoredQualificationBoards(client) {
       });
     }
   }
+  console.log('[Training access] Startup reconciliation:', JSON.stringify(totals));
+  if (totals.failed) require('../utils/health').record('notification_failure');
 }
 
 async function ensureQualificationThread(guild, board, qualification, { createIfMissing = false } = {}) {
@@ -1015,10 +1038,11 @@ module.exports = {
     .setDMPermission(false),
 
   init(client) {
-    if(client.isReady())scheduleAllTrainingReminders(client);else client.once('clientReady',()=>scheduleAllTrainingReminders(client));
-    client.once('ready', () => {
-      refreshStoredQualificationBoards(client);
-    });
+    const start = () => {
+      scheduleAllTrainingReminders(client);
+      void refreshStoredQualificationBoards(client).catch(error => console.warn('[Training access] Startup refresh failed:', error.code || error.name));
+    };
+    if (client.isReady()) start(); else client.once('clientReady', start);
   },
 
   async execute(interaction) {

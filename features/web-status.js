@@ -3,6 +3,7 @@ function snapshot(client, guildId) {
   const embed = require('./botstatus').payload(client, guildId).embeds[0].toJSON();
   return {
     connected: client.isReady(),
+    signals: require('../utils/status-signals').snapshot(client, guildId),
     color: embed.color,
     summary: embed.description.split('\n\n')[0].replace(/\*\*/g, ''),
     fields: embed.fields.filter(field => field.name !== 'Need more information?')

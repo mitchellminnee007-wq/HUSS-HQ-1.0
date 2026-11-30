@@ -1,5 +1,15 @@
 # DM verification
 
+## Member nickname prefix — 28 November 2026
+
+Successful member approvals now set the server nickname to `[HUSS] Name`, preserving the current server nickname or falling back to the user's display name. The tag is not duplicated on retries or re-verification. Long names are shortened to fit Discord's 32-character nickname limit without splitting Unicode characters.
+
+The bot needs **Manage Nicknames** and a role above the applicant. A failed nickname update does not undo verification: the private review panel and reviewer confirmation explain that the nickname needs manual attention. Ally approvals and rejected requests do not change nicknames. This applies to future approvals; existing members are not renamed in bulk.
+
+The current verification flow uses the applicant's private server ticket for screenshots and welcome/onboarding messages. The older DM-flow description below is historical. Production request records are stored through the SQLite adapter.
+
+Deployed on 28 November 2026 after 19 verification/ticket tests passed. Live checks confirmed Manage Nicknames and a bot role above Member and Cadet. Code and database backup: `/root/huss-release-backups/verification-nickname-2026-11-28T12-29-33-120Z/`. No existing members were renamed during deployment.
+
 Verification and Ally Request buttons now start a DM conversation. Officer Question continues to create a private server ticket. Existing ticket channels and their controls remain available.
 
 ## Setup
