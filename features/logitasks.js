@@ -454,10 +454,10 @@ async function refreshHussThreadTask(client, task) {
     const guild = await client.guilds.fetch(task.requestedFromGuild).catch(() => null);
     if (!guild) return;
 
-    const thread = guild.channels.cache.get(task.hussThreadId)
-      ?? await guild.channels.fetch(task.hussThreadId).catch(() => null);
+    // Fetch current archive state; cached threads can still appear writable.
+    const thread = await guild.channels.fetch(task.hussThreadId, { force: true }).catch(() => null);
 
-    if (!thread || !thread.isThread?.()) return;
+    if (!thread || !thread.isThread?.() || thread.archived || thread.locked) return;
 
     const messageId = task.hussMessageId || task.messageId;
     const message = messageId
@@ -492,12 +492,13 @@ async function refreshTaskForumPost(client, task) {
     const guild = await client.guilds.fetch(task.whlGuildId).catch(() => null);
     if (!guild) return;
 
-    const thread = guild.channels.cache.get(task.forumPostId)
-      ?? await guild.channels.fetch(task.forumPostId).catch(() => null);
+    // Fetch current archive state; cached threads can still appear writable.
+    const thread = await guild.channels.fetch(task.forumPostId, { force: true }).catch(() => null);
 
-    if (!thread || !thread.isThread?.()) return;
+    if (!thread || !thread.isThread?.() || thread.archived || thread.locked) return;
 
-    const messageId = task.whlMessageId || task.messageId;
+    // The legacy messageId can refer to the HUSS mirror, not this forum.
+    const messageId = task.whlMessageId || task.forumPostId;
     const starterMessage = messageId
       ? await thread.messages.fetch(messageId).catch(() => null)
       : await thread.fetchStarterMessage().catch(() => null);
@@ -541,10 +542,10 @@ async function updateForumTags(client, task) {
 
     if (!forumChannel || forumChannel.type !== ChannelType.GuildForum) return;
 
-    const thread = guild.channels.cache.get(task.forumPostId)
-      ?? await guild.channels.fetch(task.forumPostId).catch(() => null);
+    // Fetch current archive state; cached threads can still appear writable.
+    const thread = await guild.channels.fetch(task.forumPostId, { force: true }).catch(() => null);
 
-    if (!thread || !thread.isThread?.()) return;
+    if (!thread || !thread.isThread?.() || thread.archived || thread.locked) return;
 
     const statusTag = getStatusLabel(task.status);
     const priorityTag = getPriorityLabel(task.priority);

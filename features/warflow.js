@@ -1,4 +1,4 @@
-const {SlashCommandBuilder,EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle}=require('discord.js');
+const {SlashCommandBuilder,EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,PermissionFlagsBits}=require('discord.js');
 const {createHash,randomUUID}=require('node:crypto');
 const store=require('../utils/war-state');
 const {getConfig}=require('../utils/config');
@@ -18,9 +18,9 @@ const btn=(id,label)=>new ButtonBuilder().setCustomId(id).setLabel(label).setSty
 const safe={allowedMentions:{parse:[]}};
 // Keep the ended-war lifecycle ID for deadlines and responses; activity is for its successor.
 const activityWarNumber=w=>w.warNumber+1;
-function activityPayload(w,endsAt=w.activity.endsAt){return {content:`**Activity check • War ${activityWarNumber(w)}**\nConfirm that you will be active for War ${activityWarNumber(w)}, following the end of War ${w.warNumber}.\nMark yourself active before <t:${Math.floor(endsAt/1000)}:F>. You have a full 48 hours from publication. Members who do not respond may have their roles reset after Commander approval.`,components:[new ActionRowBuilder().addComponents(btn(`wf_respond:${w.warId}`,'Mark active'))],...safe};}
+function activityPayload(w,endsAt=w.activity.endsAt,memberRoleId=null){return {content:`${memberRoleId?`<@&${memberRoleId}>\n`:''}**Activity check • War ${activityWarNumber(w)}**\nConfirm that you will be active for War ${activityWarNumber(w)}, following the end of War ${w.warNumber}.\nMark yourself active before <t:${Math.floor(endsAt/1000)}:F>. You have a full 48 hours from publication. Members who do not respond may have their roles reset after Commander approval.`,components:[new ActionRowBuilder().addComponents(btn(`wf_respond:${w.warId}`,'Mark active'))],...safe};}
 function chosen(g,id){return id?g.wars?.[id]:Object.values(g.wars||{}).filter(w=>w.conquestEndTime).sort((a,b)=>b.conquestEndTime-a.conquestEndTime)[0]||g.current;}
-async function send(guild,channelId,key,payload){const channel=await guild.channels.fetch(channelId);if(!channel?.isTextBased())throw new Error('Configure a text channel for war lifecycle messages.');return channel.send({...payload,...safe,nonce:createHash('sha256').update(guild.id+key).digest('hex').slice(0,24),enforceNonce:true});}
+async function send(guild,channelId,key,payload,memberRoleId=null){const channel=await guild.channels.fetch(channelId);if(!channel?.isTextBased())throw new Error('Configure a text channel for war lifecycle messages.');return channel.send({...payload,allowedMentions:{parse:[],roles:memberRoleId?[memberRoleId]:[]},nonce:createHash('sha256').update(guild.id+key).digest('hex').slice(0,24),enforceNonce:true});}
 function status(g){const w=chosen(g);return {content:`**${g.current?.shard||'Able'} war lifecycle**\nCurrent: ${g.current?`War ${g.current.warNumber}`:'Waiting for API'}\n${g.current?.scheduledConquestEndTime&&!g.current.conquestEndTime?`Short war • scheduled end <t:${Math.floor(g.current.scheduledConquestEndTime/1000)}:F> (awaiting API confirmation)\n`:''}Last successful poll: ${g.lastPoll?`<t:${Math.floor(g.lastPoll/1000)}:R>`:'Never'}\n${g.error?`Attention: ${g.error}\n`:''}${g.missedEnd?'A previous war end was missed while offline; no end date was fabricated.\n':''}${w?`Transition: War ${w.warNumber} → War ${activityWarNumber(w)}\nActivity for War ${activityWarNumber(w)}: ${w.activity?.status||'Awaiting Commander approval'}${w.activity?` • closes <t:${Math.floor(w.activity.endsAt/1000)}:F>`:''}\nRollover: ${w.rollover||'Awaiting activity check and Commander preview'}${w.dmApproval?`\nCommander DM: ${w.dmApproval.state}${w.dmApproval.state==='failed'?' — delivery failed; check recipient permissions and DM settings':''}`:''}`:''}\n${w?.rollover==='skipped'?'This rollover was skipped. Waiting for the next war cycle.':'Use /warflow activity after war end, then /warflow preview after the check closes.'}`, ...safe};}
 async function poll(client){
  const ids=[...client.guilds.cache.keys()].filter(id=>getConfig(id,'WARFLOW_ENABLED')&&!require('../utils/maintenance').active(id,'warflow'));if(!ids.length)return;
@@ -35,6 +35,7 @@ async function poll(client){
   // Finish old campaigns first, without making a role change.
   const wars=Object.values(snapshot(id).wars||{}).sort((a,b)=>(a.conquestStartTime||0)-(b.conquestStartTime||0));
   for(const w of wars){
+   if(w.conquestEndTime)require('../utils/logistics-store').cleanupEndedWar(id,w);
    try{if(w.conquestEndTime||w.warId===api.warId)await require('./killcount').apiSync(guild,w);}catch(e){store.transact(id,g=>{g.error=e.message;});}
    if(!w.conquestEndTime||['done','skipped'].includes(w.rollover))continue;
    if(!w.summary){
@@ -67,11 +68,18 @@ async function act(i,action,id,token){
  }
  if(action==='activity'){
   if(Object.values(g.wars).some(other=>other.activity&&other.warId!==w.warId&&!['done','skipped'].includes(other.rollover)))throw new Error('Finish the previous activity/rollover review first.');
+  const configuredRole=getConfig(i.guildId,'VERIFIED_MEMBER_ROLE_ID');
+  const roles=await i.guild.roles.fetch();
+  const memberRole=configuredRole?roles.get(configuredRole):!getConfig(i.guildId,'PERMISSIONS_REQUIRE_ROLE_IDS')&&roles.find(r=>r.name==='Member');
+  if(!memberRole||memberRole.id===i.guildId)throw new Error('Configure the Member role before starting the activity check.');
+  const announcement=await i.guild.channels.fetch(getConfig(i.guildId,'WAR_ANNOUNCEMENT_CHANNEL_ID'));
+  const botMember=await i.guild.members.fetchMe();
+  if(!memberRole.mentionable&&!announcement?.permissionsFor(botMember)?.has(PermissionFlagsBits.MentionEveryone))throw new Error('The bot cannot notify the Member role in the announcement channel. Make that role mentionable or grant the bot Mention Everyone permission in that channel.');
   update(i.guildId,w.warId,s=>store.activity(s,member.id));
   const cleared=await require('./rollover').clearActiveMembers(i.guild);if(!cleared.role||cleared.failed)throw new Error('Could not clear the complete active roster. Fix role permissions, then /warflow recover confirm:True.');
   // The response window starts when the check is actually published, after clearing roles.
   const endsAt=Date.now()+store.WINDOW;
-  const message=await send(i.guild,getConfig(i.guildId,'WAR_ANNOUNCEMENT_CHANNEL_ID'),w.warId+'activity'+endsAt,activityPayload(w,endsAt));
+  const message=await send(i.guild,getConfig(i.guildId,'WAR_ANNOUNCEMENT_CHANNEL_ID'),w.warId+'activity'+endsAt,activityPayload(w,endsAt,memberRole.id),memberRole.id);
   update(i.guildId,w.warId,s=>{Object.assign(s.activity,{status:'open',endsAt,messageId:message.id,channelId:message.channelId});});audit.record(i,'warflow.activity',w.warId);return finish(i,`Activity check for War ${activityWarNumber(w)} approved and published.\nStarted: <t:${Math.floor((endsAt-store.WINDOW)/1000)}:F>\nCloses: <t:${Math.floor(endsAt/1000)}:F> (<t:${Math.floor(endsAt/1000)}:R>).\nDuration: 48 hours. Role resets start only after the deadline and a separate /warflow preview and confirmation in the server. Actual processing time depends on role changes and Discord delays.`);
  }
  if(action==='recover'){

@@ -1,5 +1,6 @@
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const store = require('./logistics-store');
+const { isOfficer } = require('./ranks');
 const { memberAccess, manager, canViewStockpile } = require('./logistics-access');
 const imports = require('./stockpile-import-ui');
 const audit = require('./audit');
@@ -66,6 +67,7 @@ function detailPayload(guild, member, id, requestedPage = 1, filter = 'all') {
   if (manager(member)) {
     const actions = [imports.importRow(id).components[0]];
     if (pile.access === 'reserve') actions.push(button(`sp_code:${id}`, 'View code'), button(`sp_editcode:${id}`, 'Set code'), button(`sp_timer:${id}`, 'Update timer'));
+    if (isOfficer(member)) actions.push(button(`sp_delete:${id}`, 'Delete stockpile', ButtonStyle.Danger));
     components.push(row(...actions));
   }
   return { embeds: [embed], components, allowedMentions: { parse: [] } };
@@ -81,10 +83,27 @@ async function handleButton(interaction) {
   if (/^sp_(import|confirm|cancel):/.test(interaction.customId)) return imports.handleButton(interaction);
   try {
     const [action, id, page, filter] = interaction.customId.split(':');
+    if (['sp_delete', 'sp_deleteyes'].includes(action)) {
+      interaction.member = await interaction.guild.members.fetch({ user: interaction.user.id, force: true });
+      if (!isOfficer(interaction.member)) throw new Error('Only Officers and Commanders can delete stockpiles.');
+    }
     const guild = guildData(interaction);
     if (action === 'sp_open') return await interaction.reply({ ...listPayload(guild, interaction.member), ephemeral: true });
     if (action === 'sp_list') return await interaction.update(listPayload(guild, interaction.member, id));
     const pile = accessible(guild, interaction.member, id);
+    if (action === 'sp_delete') return await interaction.reply({
+      content: `Delete **${pile.name}** and its recorded inventory and access code? This cannot be undone. Linked open orders must be finished or cancelled first.`,
+      ephemeral: true, allowedMentions: { parse: [] },
+      components: [row(button(`sp_deleteyes:${id}`, 'Confirm deletion', ButtonStyle.Danger), button(`sp_view:${id}:1:all`, 'Cancel'))],
+    });
+    if (action === 'sp_deleteyes') {
+      store.transact(interaction.guildId, current => {
+        accessible(current, interaction.member, id);
+        return store.deleteStockpile(current, id);
+      });
+      audit.record(interaction, 'stockpile.delete', id);
+      return await interaction.update({ content: 'Stockpile deleted.', ...listPayload(guildData(interaction), interaction.member) });
+    }
     if (action === 'sp_view') return await interaction.update(detailPayload(guild, interaction.member, id, page, filter));
     if (!manager(interaction.member)) throw new Error('Only logistics staff can manage inventory or reserve codes.');
     if (pile.access !== 'reserve') throw new Error('This action is only available for reserve stockpiles.');

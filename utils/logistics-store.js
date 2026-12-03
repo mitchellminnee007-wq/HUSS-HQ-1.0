@@ -124,4 +124,37 @@ function updateOrder(guild, id, action, actorId, officer, amount, note) {
   order.updates.push({ action, actorId, amount, note, at: Date.now() });
   return order;
 }
-module.exports = { units, key, read, transact, pile, reserved, available, createStockpile, setInventory, createOrder, updateOrder };
+const closedOrder = order => ['cancelled', 'delivered', 'completed_with_losses'].includes(order.status);
+function deleteStockpile(guild, id, { warEnded = false } = {}) {
+  const value = guild.stockpiles[id];
+  if (!value) throw new Error('Stockpile not found.');
+  const linked = Object.values(guild.orders || {}).filter(o => [o.sourceId, o.destinationId].includes(id) && !closedOrder(o));
+  if (linked.length && !warEnded) throw new Error('Finish or cancel linked orders before deleting this stockpile.');
+  for (const order of linked) {
+    order.status = 'cancelled';
+    order.completedAt = Date.now();
+    order.updates ||= [];
+    order.updates.push({ action: 'war_end', at: Date.now(), note: 'War ended; linked stockpile removed.', transitAtWarEnd: order.transit || 0 });
+    order.transit = 0;
+  }
+  delete guild.stockpiles[id];
+  return value;
+}
+function endedStockpileIds(guildId, guild, war) {
+  if (!war?.conquestEndTime || war.conquestEndTime > Date.now()) return [];
+  const context = require('./war-context');
+  return Object.values(guild.stockpiles || {}).filter(p => {
+    const ref = p.warRef || context.resolve(guildId, p.war);
+    return ref && ref.id === war.warId && ref.shard === (war.shard || 'Able');
+  }).map(p => p.id);
+}
+function cleanupEndedWar(guildId, war) {
+  const guild = read().guilds[guildId];
+  if (!guild || !endedStockpileIds(guildId, guild, war).length) return 0;
+  return transact(guildId, current => {
+    const ids = endedStockpileIds(guildId, current, war);
+    for (const id of ids) deleteStockpile(current, id, { warEnded: true });
+    return ids.length;
+  });
+}
+module.exports = { deleteStockpile, endedStockpileIds, cleanupEndedWar, units, key, read, transact, pile, reserved, available, createStockpile, setInventory, createOrder, updateOrder };
