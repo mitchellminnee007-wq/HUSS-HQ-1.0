@@ -4,10 +4,10 @@ function observe(g,w,now=Date.now()){
  if(!w||typeof w.warId!=='string'||!Number.isInteger(w.warNumber)||!['NONE','WARDENS','COLONIALS'].includes(w.winner))throw new Error('Invalid War API response');
  for(const key of ['conquestStartTime','conquestEndTime'])if(w[key]!==null&&(!Number.isSafeInteger(w[key])||w[key]<=0||w[key]>now))throw new Error('Invalid war timestamps');
  if(w.conquestEndTime&&(!w.conquestStartTime||w.conquestEndTime<w.conquestStartTime))throw new Error('Invalid end time');
- g.wars||={};if(g.current&&g.current.warId!==w.warId&&!g.wars[g.current.warId]?.conquestEndTime)g.missedEnd=g.current.warId;
+ g.wars||={};if(g.current&&g.current.warId!==w.warId&&(g.current.shard||'Able')===(w.shard||'Able')&&!g.wars[g.current.warId]?.conquestEndTime)g.missedEnd=g.current.warId;
  const saved=g.wars[w.warId]||{};
  // Preserve a confirmed end across stale API responses.
- const record={...w,...saved,conquestStartTime:w.conquestStartTime||saved.conquestStartTime||null,conquestEndTime:saved.conquestEndTime||w.conquestEndTime,winner:saved.conquestEndTime?saved.winner:w.winner};
+ const record={...saved,...w,shard:w.shard||saved.shard||'Able',conquestStartTime:w.conquestStartTime||saved.conquestStartTime||null,conquestEndTime:saved.conquestEndTime||w.conquestEndTime,winner:saved.conquestEndTime?saved.winner:w.winner};
  g.wars[w.warId]=record;g.current=record;g.lastPoll=now;delete g.error;return record;
 }
 function ready(w,now=Date.now()){return Boolean(w?.conquestEndTime&&w.activity?.status==='open'&&now>=w.conquestEndTime+WINDOW&&now>=w.activity.endsAt&&!['done','running','skipped'].includes(w.rollover));}

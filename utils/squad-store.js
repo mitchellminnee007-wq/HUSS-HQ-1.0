@@ -81,8 +81,9 @@ function change(guild,actor,id,action,input={}){ensureMember(actor);const s=get(
   event(s,actor.id,action,{userId:input.target?.id||input.userId,reason:input.reason});return s;
 }
 function activatePlannedGoals(guildId,war){
+  if((war.shard||'Able')!=='Able')return; // Existing numbered plans were approved for Able.
   const planned=Object.values(db.read().guilds[guildId]?.squads||{}).some(s=>!s.deletedAt&&s.status==='approved'&&s.plannedGoal?.targetWar===war.warNumber);
   if(!planned)return;
-  db.transact(guildId,g=>{for(const s of Object.values(g.squads||{}))if(!s.deletedAt&&s.status==='approved'&&s.plannedGoal?.targetWar===war.warNumber){s.goals.push({...s.goal,status:s.goal.status==='Active'?'Cancelled':s.goal.status,endedAt:Date.now(),reason:'Approved next-war goal activated'});s.goal={...s.plannedGoal,status:'Active',warRef:{shard:'Able',id:war.warId,number:war.warNumber}};delete s.plannedGoal;event(s,s.goal.approvedBy,'approved_next_war_goal_activated');}});
+  db.transact(guildId,g=>{for(const s of Object.values(g.squads||{}))if(!s.deletedAt&&s.status==='approved'&&s.plannedGoal?.targetWar===war.warNumber){s.goals.push({...s.goal,status:s.goal.status==='Active'?'Cancelled':s.goal.status,endedAt:Date.now(),reason:'Approved next-war goal activated'});s.goal={...s.plannedGoal,status:'Active',warRef:{shard:war.shard||'Able',id:war.warId,number:war.warNumber}};delete s.plannedGoal;event(s,s.goal.approvedBy,'approved_next_war_goal_activated');}});
 }
 module.exports={...db,ROLE_KEYS,commander,allowed,authority,manage,ensureMember,get,visible,create,change,activatePlannedGoals};

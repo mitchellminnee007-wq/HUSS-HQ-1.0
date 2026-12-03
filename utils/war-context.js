@@ -1,8 +1,12 @@
 const {read}=require('./war-state');
-function current(guildId){const w=read().guilds[guildId]?.current;return w?{shard:'Able',id:w.warId,number:w.warNumber}:null;}
+function current(guildId){const w=read().guilds[guildId]?.current;return w?{shard:w.shard||'Able',id:w.warId,number:w.warNumber}:null;}
 function resolve(guildId,label){
- const match=String(label||'').trim().match(/^(?:(?:able|live-1)\s*[-/:]?\s*)?(?:war\s*)?(\d+)$/i);
- if(!match)return null;const w=Object.values(read().guilds[guildId]?.wars||{}).find(w=>w.warNumber===Number(match[1]));return w?{shard:'Able',id:w.warId,number:w.warNumber}:null;
+ const match=String(label||'').trim().match(/^(?:(able|baker|charlie|live-1|live-2|live-3)\s*[-/:]?\s*)?(?:war\s*)?(\d+)$/i);
+ if(!match)return null;
+ const shard=match[1]?.toLowerCase().replace('live-1','able').replace('live-2','baker').replace('live-3','charlie');
+ const wars=Object.values(read().guilds[guildId]?.wars||{}).filter(w=>w.warNumber===Number(match[2])&&(!shard||(w.shard||'Able').toLowerCase()===shard));
+ if(wars.length!==1)return null;
+ const w=wars[0];return {shard:w.shard||'Able',id:w.warId,number:w.warNumber};
 }
 function same(a,b){return a.warRef&&b.warRef?a.warRef.shard===b.warRef.shard&&a.warRef.id===b.warRef.id:String(a.war||'').trim().toLowerCase()===String(b.war||'').trim().toLowerCase();}
 function tag(guildId,record,label=record.war){if(record.warRef)return;const ref=label?resolve(guildId,label):current(guildId);if(ref)record.warRef=ref;}

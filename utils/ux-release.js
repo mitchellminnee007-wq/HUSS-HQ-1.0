@@ -2,7 +2,7 @@ const db = require('./atomic-json')('ux-release');
 const BASE_WAR = 142;
 const TARGET_WAR = 144;
 function eligible(war, now = Date.now()) {
-  return Boolean(war?.current?.warNumber >= TARGET_WAR && war.current.warId &&
+  return Boolean((war?.current?.shard||'Able')==='Able' && war?.current?.warNumber >= TARGET_WAR && war.current.warId &&
     war.current.conquestStartTime && !war.current.conquestEndTime && !war.error &&
     Number.isFinite(war.lastPoll) && now >= war.lastPoll && now - war.lastPoll <= 900000);
 }

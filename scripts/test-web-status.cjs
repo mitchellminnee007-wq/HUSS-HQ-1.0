@@ -11,6 +11,8 @@ async function main() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'huss-status-test-'));
   const token = 'a'.repeat(64);
   fs.copyFileSync(path.join(__dirname, '../web-status/api.php'), path.join(directory, 'api.php'));
+  fs.copyFileSync(path.join(__dirname, '../web-status/incidents.php'), path.join(directory, 'incidents.php'));
+  fs.copyFileSync(path.join(__dirname, '../web-status/monitor.php'), path.join(directory, 'monitor.php'));
   fs.writeFileSync(path.join(directory, 'config.php'), `<?php return array('token' => '${token}');`);
   const socket = net.createServer();
   socket.listen(0, '127.0.0.1');
@@ -33,6 +35,8 @@ async function main() {
     assert.equal((await (await fetch(url)).json()).state, 'waiting');
     assert.equal((await post(snapshot, 'wrong')).status, 401);
     assert.equal((await post({connected: true})).status, 400);
+    assert.equal((await post({...snapshot,signals:[{code:'arbitrary_private_error',count:1}]})).status,400);
+    assert.equal((await post({...snapshot,signals:[{code:'discord_errors',count:-1}]})).status,400);
     assert.equal((await post({...snapshot, summary: 'x'.repeat(33000)})).status, 413);
     assert.equal((await post(snapshot)).status, 200);
     const fresh = await (await fetch(url)).json();
@@ -94,6 +98,22 @@ async function main() {
     assert.equal((await post(snapshot)).status, 200);
     const afterMigration = await (await fetch(url)).json();
     assert.equal(afterMigration.overallHistory[dateKey].samples, migrated.overallHistory[dateKey].samples + 1);
+    assert.equal((await post({...snapshot,signals:[{code:'discord_access',count:1,secret:'omit-me'}]})).status,200);
+    const incidents=await (await fetch(url)).json();
+    assert.ok(incidents.incidents.some(i=>i.code==='discord_access'&&i.status==='open'));
+    assert.equal(JSON.stringify(incidents).includes('omit-me'),false);
+    for(const file of ['monitor.php','incidents.php','incidents-store.php']) assert.equal((await fetch(url.replace('api.php',file))).status,404);
+    const measurementTime=Math.floor(Date.now()/1000);
+    const timed={receivedAt:measurementTime-120,durationCursor:measurementTime-120,snapshot:{...snapshot,signals:[]},history:{},overallHistory:{}};
+    fs.writeFileSync(storage,retained.slice(0,split)+JSON.stringify(timed));
+    const measured=await (await fetch(url)).json();
+    const seconds=Object.values(measured.history).reduce((result,bucket)=>{for(const [level,value] of Object.entries(bucket.seconds?.['Overall service']||{}))result[level]=(result[level]||0)+value;return result;},{});
+    assert.equal(seconds[1],60,'a reported status is carried for at most 60 seconds');
+    assert.ok(seconds[5]>=60&&seconds[5]<65,'unreported time is missing, not healthy');
+    assert.equal(JSON.parse(fs.readFileSync(storage,'utf8').slice(split)).durationCursor,timed.durationCursor,'GET does not persist or double count its estimate');
+    assert.equal((await post({...snapshot,signals:[]})).status,200);
+    const persistedTiming=JSON.parse(fs.readFileSync(storage,'utf8').slice(split));
+    assert.ok(Object.values(persistedTiming.overallHistory).some(bucket=>bucket.seconds?.['Overall service']?.[5]>=1),'POST preserves timed gaps in daily history');
     console.log('PASS: API authentication, validation, publishing, storage protection, stale detection, hourly history, gaps, worst status, retention and recovery.');
   } finally {
     if (child.exitCode === null && child.pid) {

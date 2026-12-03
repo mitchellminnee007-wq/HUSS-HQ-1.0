@@ -393,7 +393,7 @@ module.exports = {
   },
   async executeUnlocked(interaction) {
     const sub     = interaction.options.getSubcommand();
-    if (['start','end'].includes(sub) && getConfig(interaction.guildId,'WARFLOW_ENABLED')) return interaction.reply({content:'War start and end are managed by the Able War API. Use /warflow status.',ephemeral:true});
+    if (['start','end'].includes(sub) && getConfig(interaction.guildId,'WARFLOW_ENABLED')) return interaction.reply({content:'War start and end are managed by the configured War API. Use /warflow status.',ephemeral:true});
     const guildId = interaction.guildId;
 
     // ── /killcount start ───────────────────────────────────────────────────
@@ -750,7 +750,7 @@ module.exports = {
 for (const method of ['handleButton','handleModal']) {
  const original=module.exports[method];
  module.exports[method]=async function(i){
-  if(i.customId.startsWith('kc_end:')&&getConfig(i.guildId,'WARFLOW_ENABLED'))return i.reply({content:'War end is managed by the Able War API.',ephemeral:true});
+  if(i.customId.startsWith('kc_end:')&&getConfig(i.guildId,'WARFLOW_ENABLED'))return i.reply({content:'War end is managed by the configured War API.',ephemeral:true});
   if(commandLocks.has(i.guildId))return i.reply({content:'Another kill count action is processing. Retry shortly.',ephemeral:true});
   commandLocks.add(i.guildId);try{return await original(i);}finally{commandLocks.delete(i.guildId);}
  };
@@ -773,7 +773,7 @@ module.exports.apiSync=async function(guild,w){
   if(active&&active.apiWarId!==w.warId)throw new Error('Existing kill count belongs to a different war. Commander must reconcile it using /warflow reconcile.');
   if(!active){
    if(readStore().guilds[guild.id]?.history?.some(old=>old.apiWarId===w.warId))return;
-   active={name:`War ${w.warNumber}`,apiWarId:w.warId,channelId:getConfig(guild.id,'KILLCOUNT_CHANNEL_ID')||DEFAULT_KILLCOUNT_CHANNEL,messageId:null,kills:[],startedAt:w.conquestStartTime,startedBy:guild.client.user.id,startedByName:'Able War API'};saveActive(guild.id,active);
+   active={name:`${w.shard||'Able'} War ${w.warNumber}`,shard:w.shard||'Able',apiWarId:w.warId,channelId:getConfig(guild.id,'KILLCOUNT_CHANNEL_ID')||DEFAULT_KILLCOUNT_CHANNEL,messageId:null,kills:[],startedAt:w.conquestStartTime,startedBy:guild.client.user.id,startedByName:`${w.shard||'Able'} War API`};saveActive(guild.id,active);
   }
   if(!active.messageId){
    const channel=await guild.channels.fetch(active.channelId);

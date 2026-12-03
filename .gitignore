@@ -12,3 +12,4 @@ web-status/config.php
 web-status/snapshot.php
 data/ux-release.json
 data/shared-panels.json
+/scripts

@@ -11,7 +11,7 @@ module.exports = {
     if (!war) return interaction.reply({ content: 'No matching war recorded. Completed-war history starts with this update.', ephemeral: true });
     const end = war.endedAt || Date.now();
     const inWindow = time => time >= war.startedAt && time <= end;
-    const belongs = (record,time) => record.warRef && war.apiWarId ? record.warRef.shard==='Able' && record.warRef.id===war.apiWarId : inWindow(time);
+    const belongs = (record,time) => record.warRef && war.apiWarId ? record.warRef.shard===(war.shard||'Able') && record.warRef.id===war.apiWarId : inWindow(time);
     const events = ['operations', 'trainings'].flatMap(name => Object.values(readData(name).guilds?.[interaction.guildId] || {})).filter(event => belongs(event,event.time));
     const participants = new Set(events.flatMap(event => (event.attendees?.accepted || []).map(member => member.id)));
     const tasks = Object.values(readData('logitasks').guilds || {}).flatMap(value => Object.values(value.tasks || value)).filter(task => task.requestedFromGuild === interaction.guildId && task.status === 'completed' && inWindow(task.completedAt));
